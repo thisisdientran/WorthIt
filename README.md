@@ -1,1 +1,378 @@
 # WorthIt
+
+WorthIt is an experimental smartphone screen condition assessment tool. A user uploads a photo, crops the screen area, and receives a structured assessment based on two computer-vision models: a YOLOv8n detector for visible damage regions and an EfficientNetB0 classifier for overall damage likelihood.
+
+The project was built to make a common secondhand-device question easier to investigate: is a screen visibly intact, lightly damaged, or in need of closer inspection? WorthIt is a decision-support prototype, not a diagnostic or warranty system.
+
+## Features
+
+- Responsive React/Vite interface for uploading a smartphone photo.
+- Client-side crop, zoom, rotation, and reset controls.
+- Multipart upload of the cropped image to a FastAPI REST endpoint.
+- YOLO bounding-box visualization with per-detection confidence and crack count.
+- EfficientNetB0 CNN damage score and threshold label.
+- Rule-based condition grades: `Intact`, `Minor`, `Moderate`, `Severe`, and `Uncertain`.
+- Explicit loading, retry, validation, unavailable-service, and uncertain-result states.
+- Downloadable JSON assessment report.
+- In-memory backend processing; uploaded images are not intentionally persisted.
+- Experimental-use disclaimer and a clear explanation that bounding-box coverage is not cracked-pixel coverage.
+
+## Demo & screenshots
+
+There is no deployed live demo URL in this repository yet.
+
+**Future live demo:** `TBD`
+
+The following placeholders are intended to be replaced with committed screenshots:
+
+<!-- TODO: Add screenshots under docs/screenshots/ when available. -->
+
+| Screen | Screenshot |
+| --- | --- |
+| Landing page | `docs/screenshots/landing.png` |
+| Upload and crop flow | `docs/screenshots/crop.png` |
+| Assessment result | `docs/screenshots/results.png` |
+
+## Tech stack
+
+### Frontend
+
+- React 18 with TypeScript
+- Vite
+- Tailwind CSS and custom CSS design system
+- React Router
+- `react-easy-crop`
+- Lucide React icons
+
+### Backend
+
+- Python 3.12
+- FastAPI
+- Uvicorn
+- Pydantic response schemas
+- Pillow for image validation and RGB conversion
+- NumPy for preprocessing and bounding-box coverage
+
+### Machine learning
+
+- Ultralytics YOLOv8n detection model
+- TensorFlow/Keras EfficientNetB0 classifier
+- PyTorch and TorchVision runtime dependencies
+- Custom trained checkpoints in `server/models/`
+
+### Development tools
+
+- Jupyter/Google Colab notebooks for data preparation and experiments
+- Pytest unit tests for preprocessing and grading
+- npm build pipeline with TypeScript checking
+
+## System architecture
+
+```mermaid
+flowchart LR
+    U[User] --> FE[React + TypeScript client]
+    FE --> C[Client-side crop and JPEG conversion]
+    C -->|multipart/form-data: file| API[FastAPI REST API]
+    API --> V[Image validation and RGB conversion]
+    V --> YOLO[YOLOv8n detector]
+    V --> CNN[EfficientNetB0 classifier]
+    YOLO --> BOX[Bounding boxes, confidences, crack count]
+    CNN --> SCORE[CNN damage score]
+    BOX --> COVER[Union bounding-box coverage]
+    SCORE --> GRADE[Rule-based grading]
+    COVER --> GRADE
+    BOX --> RESP[Structured JSON response]
+    SCORE --> RESP
+    GRADE --> RESP
+    RESP --> FE
+```
+
+The backend loads both models once during FastAPI startup. Each request is processed in memory and returns JSON; there is no database, authentication layer, or image storage service.
+
+## Machine learning approach
+
+### YOLOv8n detection
+
+The custom YOLOv8n model detects visible crack/damage regions and returns bounding boxes, class IDs, class names, and confidence scores. The backend uses the existing inference confidence threshold of `0.25`.
+
+The training notebook uses the Roboflow-exported detection dataset, 640px training images, and a 30-epoch training run. The resulting checkpoint is loaded from `server/models/yolo_best.pt`.
+
+### EfficientNetB0 classification
+
+The classifier uses an ImageNet-pretrained EfficientNetB0 backbone with its convolutional base frozen during training, followed by:
+
+- Global average pooling
+- Dense layer with 128 units and ReLU activation
+- Dropout of `0.3`
+- One sigmoid output for intact/damaged classification
+
+The training notebook resizes images to `224×224`. The inference path converts the image to RGB, resizes it to `224×224`, converts it to `float32`, and adds a batch dimension. It deliberately does not add external normalization because the saved EfficientNet model includes its own input rescaling behavior.
+
+The existing CNN threshold is preserved: a score `>= 0.5` is labeled `Damaged`; a score below `0.5` is labeled `Intact`.
+
+### Rule-based condition grading
+
+The backend preserves the notebook’s grading rules:
+
+| Condition | Rule |
+| --- | --- |
+| `Intact` | CNN score `< 0.5` and zero YOLO detections |
+| `Uncertain` | CNN score `< 0.5` or zero YOLO detections, but not both |
+| `Minor` | Both signals indicate damage and coverage `< 0.10` |
+| `Moderate` | Both signals indicate damage and coverage `>= 0.10` but `< 0.35` |
+| `Severe` | Both signals indicate damage and coverage `>= 0.35` |
+
+Coverage is calculated as the union of clipped YOLO rectangles divided by image area. It is an estimate of the area inside detection boxes, not the percentage of pixels that are actually cracked.
+
+## Model performance
+
+The following figures are recorded in the checked-in notebooks. They are dataset-specific experiment results, not production guarantees.
+
+### YOLOv8n test evaluation
+
+The YOLO notebook reports evaluation on a 36-image test split:
+
+- Precision: approximately `0.998`
+- Recall: `1.000`
+- mAP@50: `1.000`
+- mAP@50–95: `0.9020`
+
+The training dataset used 930 training images and 40 validation images in the recorded run. These results should be interpreted cautiously because the test set is small and may not represent real-world phone photos.
+
+### EfficientNetB0 held-out test
+
+The CNN notebook reports results on an 11-image held-out test split:
+
+- Test loss: `0.2427`
+- Test accuracy: `0.9091`
+- Intact: precision `1.00`, recall `0.83`, F1 `0.91`, support `6`
+- Damaged: precision `0.83`, recall `1.00`, F1 `0.91`, support `5`
+
+### External check
+
+The notebook also evaluates the CNN on 36 Roboflow test images and reports `0.8889` as “damage recall.” However, the notebook’s calculation increments `correct` when the model predicts `Damaged` and `incorrect` otherwise; it does not compare predictions with per-image ground-truth labels. This number is therefore an exploratory notebook result, not a verified recall metric.
+
+## Project structure
+
+Generated files, virtual environments, dependency folders, caches, and build output are excluded here.
+
+```text
+WorthIt/
+├── client/
+│   ├── index.html
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── postcss.config.js
+│   ├── tailwind.config.js
+│   ├── tsconfig*.json
+│   ├── vite.config.ts
+│   └── src/
+│       ├── App.tsx
+│       ├── main.tsx
+│       ├── styles.css
+│       ├── types.ts
+│       ├── vite-env.d.ts
+│       └── services/
+│           └── assessmentApi.ts
+├── notebooks/
+│   ├── 01 _ Data Prep.ipynb
+│   ├── 02_YOLO_Training.ipynb
+│   ├── 03_CNN_classification.ipynb
+│   └── 04_Demo.ipynb
+├── server/
+│   ├── __init__.py
+│   ├── config.py
+│   ├── domain.py
+│   ├── main.py
+│   ├── models_runtime.py
+│   ├── preprocessing.py
+│   ├── requirements.txt
+│   ├── schemas.py
+│   └── models/
+│       ├── cnn_best.keras
+│       └── yolo_best.pt
+├── tests/
+│   ├── test_domain.py
+│   └── test_preprocessing.py
+├── .gitignore
+└── README.md
+```
+
+## Getting started
+
+### Prerequisites
+
+- macOS, Linux, or another supported Python environment
+- Python 3.12 recommended for the current backend environment
+- Node.js and npm
+- The trained model checkpoints described below
+
+### Model checkpoint setup
+
+The backend expects these exact files:
+
+```text
+server/models/yolo_best.pt
+server/models/cnn_best.keras
+```
+
+The repository’s `.gitignore` ignores common model extensions for newly added files. In the current checkout, these two checkpoint files are present under `server/models/`. If they are missing from another checkout, obtain the trained artifacts from the project owner or the Google Drive/Colab training workspace used by the notebooks, then copy them to the paths above. There is currently no automated checkpoint download script or published release URL.
+
+Do not rename, retrain, or modify the checkpoints when setting up the backend.
+
+### Backend setup
+
+From the repository root:
+
+```bash
+python3 -m venv server/.venv
+source server/.venv/bin/activate
+python -m pip install -r server/requirements.txt
+```
+
+Start the API from the repository root so that `server.main` is imported as a package module:
+
+```bash
+source server/.venv/bin/activate
+python -m uvicorn server.main:app --reload --port 8000
+```
+
+On Apple Silicon, if TensorFlow needs the local runtime workaround used during development, set these variables before startup:
+
+```bash
+export TF_ENABLE_ONEDNN_OPTS=0
+export TF_NUM_INTRAOP_THREADS=1
+export TF_NUM_INTEROP_THREADS=1
+python -m uvicorn server.main:app --reload --port 8000
+```
+
+Verify the API:
+
+```bash
+curl http://127.0.0.1:8000/api/health
+```
+
+### Frontend setup
+
+In a second terminal:
+
+```bash
+cd client
+npm install
+npm run dev
+```
+
+The frontend uses `http://localhost:8000` by default. To point it at another API origin, create `client/.env.local`:
+
+```bash
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+Build the production bundle with:
+
+```bash
+npm run build
+```
+
+### Tests
+
+From the repository root with the backend virtual environment active:
+
+```bash
+python -m pytest -q
+```
+
+The current tests cover grading boundaries, union bounding-box coverage, and CNN preprocessing shape/dtype behavior.
+
+## API documentation
+
+### `GET /api/health`
+
+Returns service and model-loading status.
+
+Example:
+
+```bash
+curl http://127.0.0.1:8000/api/health
+```
+
+Response shape:
+
+```json
+{
+  "status": "ok",
+  "models_loaded": true
+}
+```
+
+### `POST /api/assess`
+
+Accepts one image as a multipart form field named `file`.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/assess \
+  -F "file=@/path/to/screen-crop.jpg"
+```
+
+Response shape:
+
+```json
+{
+  "cnn": {
+    "damage_score": 0.72,
+    "label": "Damaged",
+    "threshold": 0.5
+  },
+  "yolo": {
+    "confidence_threshold": 0.25,
+    "count": 1,
+    "detections": [
+      {
+        "x1": 10.0,
+        "y1": 20.0,
+        "x2": 60.0,
+        "y2": 80.0,
+        "confidence": 0.91,
+        "class_id": 0,
+        "class_name": "crack"
+      }
+    ]
+  },
+  "bounding_box_coverage": 0.30,
+  "condition_grade": "Moderate",
+  "experimental": true,
+  "disclaimer": "Experimental assessment for informational use only. Bounding-box coverage is not a measurement of cracked pixels."
+}
+```
+
+The numeric values above illustrate the response shape; values vary by input image. The API also returns `400` for invalid images, `413` for files over 10 MB or dimensions over `4096×4096`, `415` for unsupported media types, `503` if models are unavailable, and `500` for inference failures.
+
+## Limitations & future improvements
+
+- **Domain shift:** The training data does not cover every phone model, camera, screen protector, crack type, or repair condition.
+- **Lighting and glare:** Reflections, low light, motion blur, and oblique angles can reduce detection and classification reliability.
+- **Backgrounds and framing:** The current flow assumes the user can crop the screen area accurately. Background clutter and partial screens may affect both models.
+- **Bounding-box coverage:** Coverage measures the union of rectangular detector regions. It is not a pixel-level crack mask and should not be described as the percentage of cracked pixels.
+- **Small evaluation sets:** The reported CNN test split contains 11 images and the YOLO test split contains 36 images; broader, stratified evaluation is needed.
+- **External evaluation:** The notebook’s external CNN check needs ground-truth label comparison before it can support a valid recall claim.
+- **No hidden defect detection:** The system cannot assess dead pixels, touch failures, internal damage, display uniformity, or device functionality.
+
+Potential next steps:
+
+- Add a properly labeled, held-out real-world evaluation set.
+- Calibrate confidence scores and define uncertainty thresholds using validation data.
+- Replace rectangular coverage with crack segmentation masks for pixel-level damage analysis.
+- Add image-quality checks for blur, glare, framing, and screen visibility.
+- Add automated API contract tests between the client and FastAPI response schema.
+- Add a reproducible experiment configuration and model metadata manifest.
+
+## Acknowledgments & references
+
+- **Broken Interface Dataset:** The MHCI `broken-interfaces` dataset provides broken smartphone display photos, display crops, annotations, and overlays. The repository describes it as supplemental material for the CHI'14 paper “Broken Display = Broken Interface?” and licenses it under CC BY 4.0. [Dataset repository](https://github.com/MHCI/broken-interfaces)
+- **Cracked/intact smartphone images:** The CNN notebook downloads the Kaggle dataset `axondata/cracked-and-intact-smartphone-images-dataset`. [Kaggle dataset](https://www.kaggle.com/datasets/axondata/cracked-and-intact-smartphone-images-dataset)
+- **Roboflow detection dataset:** The YOLO notebook uses the Roboflow-exported cracked-screen dataset referenced in its `data.yaml` metadata. [Dataset URL](https://universe.roboflow.com/detection-bc2gz/cracked-screen-vvrtv/dataset/1)
+- **Ultralytics YOLOv8:** YOLOv8 provides the detection architecture and training/inference tooling. [YOLOv8 documentation](https://docs.ultralytics.com/models/yolov8)
+- **EfficientNet:** The CNN uses Keras `EfficientNetB0` with ImageNet initialization. [TensorFlow EfficientNetB0 API](https://www.tensorflow.org/api_docs/python/tf/keras/applications/EfficientNetB0)
+- **EfficientNet research:** Tan and Le, “EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks,” ICML 2019. [Proceedings](https://proceedings.mlr.press/v97/tan19a.html)
+
+The project does not currently include a `LICENSE` file. Add one before distributing the repository as an open-source project, and review the licensing requirements of the datasets and Ultralytics YOLOv8 before publishing or commercializing derived artifacts.
