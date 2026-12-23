@@ -1,0 +1,35 @@
+# Node.js
+node_modules/
+dist/
+.vite/
+coverage/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Machine learning models
+*.pt
+*.keras
+*.h5
+
+# Datasets and training outputs
+datasets/
+runs/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+
+# Logs
+*.log
