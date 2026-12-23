@@ -14,10 +14,12 @@ def upgrade() -> None:
     op.create_table(
         "users",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("auth_subject", sa.String(length=255), nullable=False),
+        sa.Column("email", sa.String(length=320), nullable=True),
         sa.Column("display_name", sa.String(length=120), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.ForeignKeyConstraint(["id"], ["auth.users.id"], ondelete="CASCADE"),
+        sa.UniqueConstraint("auth_subject", name="uq_users_auth_subject"),
         sa.PrimaryKeyConstraint("id"),
         schema="public",
     )

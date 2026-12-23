@@ -20,6 +20,9 @@ def test_assessment_has_grading_and_model_version_constraints():
     assert "ck_assessments_condition_grade" in names
     assert "uq_assessments_id_user" in names
     assert {"yolo_model_version", "cnn_model_version", "inference_version"} <= set(Assessment.__table__.c.keys())
+    assert "auth_subject" in User.__table__.c
+    assert "email" in User.__table__.c
+    assert not any(foreign_key.target_fullname == "auth.users.id" for foreign_key in User.__table__.c.id.foreign_keys)
 
 
 def test_feedback_has_composite_owner_constraint_and_unique_per_assessment():

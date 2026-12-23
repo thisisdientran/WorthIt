@@ -21,6 +21,9 @@ class Settings:
     moderate_coverage_threshold: float = 0.35
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://localhost:4173")
     supabase_storage_bucket: str = "assessment-images"
+    storage_backend: str = "local"
+    local_storage_dir: Path = Path(__file__).parent / "storage"
+    local_storage_public_url: str = "http://localhost:8000"
     image_signed_url_ttl: int = 3600
     yolo_model_version: str = "yolo_best.pt"
     cnn_model_version: str = "cnn_best.keras"
@@ -40,6 +43,9 @@ class Settings:
             max_upload_bytes=int(os.getenv("WORTHIT_MAX_UPLOAD_BYTES", str(cls.max_upload_bytes))),
             cors_origins=origins,
             supabase_storage_bucket=os.getenv("SUPABASE_STORAGE_BUCKET", cls.supabase_storage_bucket),
+            storage_backend=os.getenv("WORTHIT_STORAGE_BACKEND", cls.storage_backend).lower(),
+            local_storage_dir=Path(os.getenv("WORTHIT_LOCAL_STORAGE_DIR", str(cls.local_storage_dir))),
+            local_storage_public_url=os.getenv("WORTHIT_LOCAL_STORAGE_PUBLIC_URL", cls.local_storage_public_url).rstrip("/"),
             image_signed_url_ttl=int(os.getenv("WORTHIT_IMAGE_SIGNED_URL_TTL", str(cls.image_signed_url_ttl))),
             yolo_model_version=os.getenv("WORTHIT_YOLO_MODEL_VERSION", cls.yolo_model_version),
             cnn_model_version=os.getenv("WORTHIT_CNN_MODEL_VERSION", cls.cnn_model_version),

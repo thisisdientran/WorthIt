@@ -5,7 +5,7 @@ import uuid
 from uuid import UUID
 from typing import AsyncIterator
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 
@@ -16,7 +16,7 @@ from .db.models import Assessment, Feedback, User
 from .db.session import create_database_engine, create_session_factory
 from .models_runtime import LoadedModels, assess_image, load_models
 from .schemas import AssessmentDetailResponse, AssessmentListResponse, AssessmentResponse, AuthUserResponse, FeedbackCreate, FeedbackResponse, HealthResponse
-from .storage import StorageError, SupabaseStorage
+from .storage import LocalFilesystemStorage, StorageError, SupabaseStorage
 from sqlalchemy import func, select
 
 
@@ -27,8 +27,11 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
     if db_factory is None and app_settings.database_url:
         db_factory = create_session_factory(create_database_engine(app_settings.database_url))
     storage = storage_service
-    if storage is None and app_settings.supabase_url and app_settings.supabase_service_role_key:
-        storage = SupabaseStorage(app_settings)
+    if storage is None:
+        if app_settings.storage_backend == "local":
+            storage = LocalFilesystemStorage(app_settings)
+        elif app_settings.storage_backend == "supabase" and app_settings.supabase_url and app_settings.supabase_service_role_key:
+            storage = SupabaseStorage(app_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -86,11 +89,18 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         if db_factory is None or storage is None:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Persistent assessments are not configured.")
 
-    def current_user_id(current_user) -> UUID:
-        try:
-            return UUID(current_user.id)
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authenticated user id.") from None
+    def find_user(session, current_user):
+        return session.scalar(select(User).where(User.auth_subject == current_user.id))
+
+    def ensure_user(session, current_user):
+        user = find_user(session, current_user)
+        if user is None:
+            user = User(auth_subject=current_user.id, email=current_user.email)
+            session.add(user)
+            session.flush()
+        elif current_user.email and user.email != current_user.email:
+            user.email = current_user.email
+        return user
 
     def signed_url(path: str | None) -> str | None:
         if not path or storage is None:
@@ -100,10 +110,24 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         except StorageError as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Unable to access the assessment image.") from exc
 
+    @app.get("/api/storage/{storage_path:path}")
+    async def get_local_image(storage_path: str, current_user=Depends(current_user_dependency(verifier))) -> Response:
+        if not isinstance(storage, LocalFilesystemStorage) or db_factory is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local image storage is unavailable.")
+        with db_factory() as session:
+            user = find_user(session, current_user)
+            assessment = session.scalar(select(Assessment).where(Assessment.image_storage_path == storage_path, Assessment.user_id == user.id)) if user else None
+            if assessment is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found.")
+            try:
+                contents = storage.read(storage_path)
+            except StorageError as exc:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found.") from exc
+            return Response(content=contents, media_type=assessment.image_mime_type, headers={"Cache-Control": "private, max-age=300"})
+
     @app.post("/api/assessments", response_model=AssessmentDetailResponse, status_code=status.HTTP_201_CREATED)
     async def create_assessment(file: UploadFile = File(...), current_user=Depends(current_user_dependency(verifier))) -> AssessmentDetailResponse:
         require_persistence()
-        user_id = current_user_id(current_user)
         image, contents, content_type = await read_assessment_image(file, app_settings)
         models: LoadedModels | None = app.state.models
         if models is None:
@@ -113,18 +137,15 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Assessment failed while running the models.") from exc
         assessment_id = uuid.uuid4()
-        path = assessment_storage_path(user_id, assessment_id)
+        path = ""
         try:
-            storage.upload(path, contents, content_type)
             with db_factory() as session:
-                user = session.get(User, user_id)
-                if user is None:
-                    user = User(id=user_id)
-                    session.add(user)
-                    session.flush()
+                user = ensure_user(session, current_user)
+                path = assessment_storage_path(user.id, assessment_id)
+                storage.upload(path, contents, content_type)
                 assessment = Assessment(
                     id=assessment_id,
-                    user_id=user_id,
+                    user_id=user.id,
                     image_storage_path=path,
                     image_mime_type=content_type,
                     image_width=image.width,
@@ -166,9 +187,11 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         current_user=Depends(current_user_dependency(verifier)),
     ) -> AssessmentListResponse:
         require_persistence()
-        user_id = current_user_id(current_user)
         with db_factory() as session:
-            query = select(Assessment).where(Assessment.user_id == user_id)
+            user = find_user(session, current_user)
+            if user is None:
+                return AssessmentListResponse(items=[], page=page, page_size=page_size, total=0)
+            query = select(Assessment).where(Assessment.user_id == user.id)
             if condition:
                 query = query.where(Assessment.condition_grade == condition)
             if from_date:
@@ -184,7 +207,8 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
     async def get_assessment(assessment_id: UUID, current_user=Depends(current_user_dependency(verifier))) -> AssessmentDetailResponse:
         require_persistence()
         with db_factory() as session:
-            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == current_user_id(current_user)))
+            user = find_user(session, current_user)
+            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == user.id)) if user else None
             if assessment is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assessment not found.")
             return to_assessment_response(assessment, signed_url(assessment.image_storage_path))
@@ -193,7 +217,8 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
     async def delete_assessment(assessment_id: UUID, current_user=Depends(current_user_dependency(verifier))) -> None:
         require_persistence()
         with db_factory() as session:
-            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == current_user_id(current_user)))
+            user = find_user(session, current_user)
+            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == user.id)) if user else None
             if assessment is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assessment not found.")
             if assessment.image_storage_path:
@@ -208,14 +233,14 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
     async def create_feedback(assessment_id: UUID, payload: FeedbackCreate, current_user=Depends(current_user_dependency(verifier))) -> FeedbackResponse:
         if db_factory is None:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Persistent assessments are not configured.")
-        user_id = current_user_id(current_user)
         with db_factory() as session:
-            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == user_id))
+            user = find_user(session, current_user)
+            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == user.id)) if user else None
             if assessment is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assessment not found.")
-            if session.scalar(select(Feedback).where(Feedback.assessment_id == assessment_id, Feedback.user_id == user_id)):
+            if session.scalar(select(Feedback).where(Feedback.assessment_id == assessment_id, Feedback.user_id == user.id)):
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Feedback already exists for this assessment.")
-            feedback = Feedback(assessment_id=assessment_id, user_id=user_id, **payload.model_dump())
+            feedback = Feedback(assessment_id=assessment_id, user_id=user.id, **payload.model_dump())
             session.add(feedback)
             session.commit()
             session.refresh(feedback)
@@ -226,7 +251,8 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         if db_factory is None:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Persistent assessments are not configured.")
         with db_factory() as session:
-            feedback = session.scalar(select(Feedback).where(Feedback.assessment_id == assessment_id, Feedback.user_id == current_user_id(current_user)))
+            user = find_user(session, current_user)
+            feedback = session.scalar(select(Feedback).where(Feedback.assessment_id == assessment_id, Feedback.user_id == user.id)) if user else None
             if feedback is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback not found.")
             return FeedbackResponse(id=str(feedback.id), assessment_id=str(feedback.assessment_id), rating=feedback.rating, was_accurate=feedback.was_accurate, comment=feedback.comment, created_at=feedback.created_at.isoformat(), updated_at=feedback.updated_at.isoformat())
