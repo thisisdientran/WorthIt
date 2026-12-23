@@ -8,6 +8,11 @@
 # Training datasets and outputs
 datasets/
 runs/
+server/uploads/
+server/storage/
+*.db
+*.sqlite
+*.sqlite3
 
 # Jupyter temporary files
 .ipynb_checkpoints/
@@ -17,16 +22,23 @@ runs/
 __pycache__/
 *.pyc
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+*.egg-info/
 .coverage
 htmlcov/
 
 # Frontend
 node_modules/
 dist/
+.vite/
 *.tsbuildinfo
 
 # Local development logs
 *.log
+reports/
+coverage/
 
 # Secrets
 .env
