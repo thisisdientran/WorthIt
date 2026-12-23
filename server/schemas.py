@@ -35,3 +35,41 @@ class AssessmentResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     models_loaded: bool
+
+
+class AuthUserResponse(BaseModel):
+    id: str
+    email: str | None = None
+
+
+class AssessmentDetailResponse(AssessmentResponse):
+    id: str
+    image_url: str | None = None
+    image_width: int
+    image_height: int
+    crack_count: int
+    yolo_model_version: str
+    cnn_model_version: str
+    inference_version: str
+    created_at: str
+    updated_at: str
+
+
+class AssessmentListResponse(BaseModel):
+    items: list[AssessmentDetailResponse]
+    page: int
+    page_size: int
+    total: int
+
+
+class FeedbackCreate(BaseModel):
+    rating: int | None = Field(default=None, ge=1, le=5)
+    was_accurate: bool | None = None
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class FeedbackResponse(FeedbackCreate):
+    id: str
+    assessment_id: str
+    created_at: str
+    updated_at: str

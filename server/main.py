@@ -1,18 +1,34 @@
 from contextlib import asynccontextmanager
+from datetime import date, timedelta
 from io import BytesIO
+import uuid
+from uuid import UUID
 from typing import AsyncIterator
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 
 from .config import Settings
+from .auth import SupabaseTokenVerifier, current_user_dependency
+from .assessment_service import assessment_storage_path, read_assessment_image, to_assessment_response
+from .db.models import Assessment, Feedback, User
+from .db.session import create_database_engine, create_session_factory
 from .models_runtime import LoadedModels, assess_image, load_models
-from .schemas import AssessmentResponse, HealthResponse
+from .schemas import AssessmentDetailResponse, AssessmentListResponse, AssessmentResponse, AuthUserResponse, FeedbackCreate, FeedbackResponse, HealthResponse
+from .storage import StorageError, SupabaseStorage
+from sqlalchemy import func, select
 
 
-def create_app(*, settings: Settings | None = None, load_on_startup: bool = True) -> FastAPI:
+def create_app(*, settings: Settings | None = None, load_on_startup: bool = True, token_verifier: SupabaseTokenVerifier | None = None, session_factory=None, storage_service=None) -> FastAPI:
     app_settings = settings or Settings.from_env()
+    verifier = token_verifier or SupabaseTokenVerifier(app_settings)
+    db_factory = session_factory
+    if db_factory is None and app_settings.database_url:
+        db_factory = create_session_factory(create_database_engine(app_settings.database_url))
+    storage = storage_service
+    if storage is None and app_settings.supabase_url and app_settings.supabase_service_role_key:
+        storage = SupabaseStorage(app_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -27,7 +43,7 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         CORSMiddleware,
         allow_origins=list(app_settings.cors_origins),
         allow_credentials=False,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["*"],
     )
 
@@ -35,6 +51,10 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
     async def health() -> HealthResponse:
         loaded = app.state.models is not None
         return HealthResponse(status="ok" if loaded or not load_on_startup else "degraded", models_loaded=loaded)
+
+    @app.get("/api/auth/me", response_model=AuthUserResponse)
+    async def auth_me(current_user=Depends(current_user_dependency(verifier))) -> AuthUserResponse:
+        return AuthUserResponse(id=current_user.id, email=current_user.email)
 
     @app.post("/api/assess", response_model=AssessmentResponse)
     async def assess(file: UploadFile = File(...)) -> AssessmentResponse:
@@ -61,6 +81,155 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
             return AssessmentResponse(**assess_image(image, models, app_settings))
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Assessment failed while running the models.") from exc
+
+    def require_persistence() -> None:
+        if db_factory is None or storage is None:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Persistent assessments are not configured.")
+
+    def current_user_id(current_user) -> UUID:
+        try:
+            return UUID(current_user.id)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authenticated user id.") from None
+
+    def signed_url(path: str | None) -> str | None:
+        if not path or storage is None:
+            return None
+        try:
+            return storage.signed_url(path, app_settings.image_signed_url_ttl)
+        except StorageError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Unable to access the assessment image.") from exc
+
+    @app.post("/api/assessments", response_model=AssessmentDetailResponse, status_code=status.HTTP_201_CREATED)
+    async def create_assessment(file: UploadFile = File(...), current_user=Depends(current_user_dependency(verifier))) -> AssessmentDetailResponse:
+        require_persistence()
+        user_id = current_user_id(current_user)
+        image, contents, content_type = await read_assessment_image(file, app_settings)
+        models: LoadedModels | None = app.state.models
+        if models is None:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Assessment models are not loaded.")
+        try:
+            result = assess_image(image, models, app_settings)
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Assessment failed while running the models.") from exc
+        assessment_id = uuid.uuid4()
+        path = assessment_storage_path(user_id, assessment_id)
+        try:
+            storage.upload(path, contents, content_type)
+            with db_factory() as session:
+                user = session.get(User, user_id)
+                if user is None:
+                    user = User(id=user_id)
+                    session.add(user)
+                    session.flush()
+                assessment = Assessment(
+                    id=assessment_id,
+                    user_id=user_id,
+                    image_storage_path=path,
+                    image_mime_type=content_type,
+                    image_width=image.width,
+                    image_height=image.height,
+                    cnn_damage_score=result["cnn"]["damage_score"],
+                    cnn_label=result["cnn"]["label"],
+                    cnn_threshold=result["cnn"]["threshold"],
+                    yolo_confidence_threshold=result["yolo"]["confidence_threshold"],
+                    crack_count=result["yolo"]["count"],
+                    bounding_box_coverage=result["bounding_box_coverage"],
+                    condition_grade=result["condition_grade"],
+                    bounding_boxes=result["yolo"]["detections"],
+                    yolo_model_version=app_settings.yolo_model_version,
+                    cnn_model_version=app_settings.cnn_model_version,
+                    inference_version=app_settings.inference_version,
+                )
+                session.add(assessment)
+                session.commit()
+                session.refresh(assessment)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            try:
+                storage.delete(path)
+            except StorageError:
+                pass
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Unable to save the assessment.") from exc
+        finally:
+            contents = b""
+        return to_assessment_response(assessment, signed_url(path))
+
+    @app.get("/api/assessments", response_model=AssessmentListResponse)
+    async def list_assessments(
+        page: int = Query(1, ge=1),
+        page_size: int = Query(20, ge=1, le=100),
+        condition: str | None = Query(None),
+        from_date: date | None = Query(None),
+        to_date: date | None = Query(None),
+        current_user=Depends(current_user_dependency(verifier)),
+    ) -> AssessmentListResponse:
+        require_persistence()
+        user_id = current_user_id(current_user)
+        with db_factory() as session:
+            query = select(Assessment).where(Assessment.user_id == user_id)
+            if condition:
+                query = query.where(Assessment.condition_grade == condition)
+            if from_date:
+                query = query.where(Assessment.created_at >= from_date)
+            if to_date:
+                query = query.where(Assessment.created_at < to_date + timedelta(days=1))
+            total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+            items = session.scalars(query.order_by(Assessment.created_at.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+            responses = [to_assessment_response(item, signed_url(item.image_storage_path)) for item in items]
+        return AssessmentListResponse(items=responses, page=page, page_size=page_size, total=total)
+
+    @app.get("/api/assessments/{assessment_id}", response_model=AssessmentDetailResponse)
+    async def get_assessment(assessment_id: UUID, current_user=Depends(current_user_dependency(verifier))) -> AssessmentDetailResponse:
+        require_persistence()
+        with db_factory() as session:
+            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == current_user_id(current_user)))
+            if assessment is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assessment not found.")
+            return to_assessment_response(assessment, signed_url(assessment.image_storage_path))
+
+    @app.delete("/api/assessments/{assessment_id}", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_assessment(assessment_id: UUID, current_user=Depends(current_user_dependency(verifier))) -> None:
+        require_persistence()
+        with db_factory() as session:
+            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == current_user_id(current_user)))
+            if assessment is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assessment not found.")
+            if assessment.image_storage_path:
+                try:
+                    storage.delete(assessment.image_storage_path)
+                except StorageError as exc:
+                    raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Unable to remove the assessment image.") from exc
+            session.delete(assessment)
+            session.commit()
+
+    @app.post("/api/assessments/{assessment_id}/feedback", response_model=FeedbackResponse, status_code=status.HTTP_201_CREATED)
+    async def create_feedback(assessment_id: UUID, payload: FeedbackCreate, current_user=Depends(current_user_dependency(verifier))) -> FeedbackResponse:
+        if db_factory is None:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Persistent assessments are not configured.")
+        user_id = current_user_id(current_user)
+        with db_factory() as session:
+            assessment = session.scalar(select(Assessment).where(Assessment.id == assessment_id, Assessment.user_id == user_id))
+            if assessment is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assessment not found.")
+            if session.scalar(select(Feedback).where(Feedback.assessment_id == assessment_id, Feedback.user_id == user_id)):
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Feedback already exists for this assessment.")
+            feedback = Feedback(assessment_id=assessment_id, user_id=user_id, **payload.model_dump())
+            session.add(feedback)
+            session.commit()
+            session.refresh(feedback)
+            return FeedbackResponse(id=str(feedback.id), assessment_id=str(feedback.assessment_id), created_at=feedback.created_at.isoformat(), updated_at=feedback.updated_at.isoformat(), **payload.model_dump())
+
+    @app.get("/api/assessments/{assessment_id}/feedback", response_model=FeedbackResponse)
+    async def get_feedback(assessment_id: UUID, current_user=Depends(current_user_dependency(verifier))) -> FeedbackResponse:
+        if db_factory is None:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Persistent assessments are not configured.")
+        with db_factory() as session:
+            feedback = session.scalar(select(Feedback).where(Feedback.assessment_id == assessment_id, Feedback.user_id == current_user_id(current_user)))
+            if feedback is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback not found.")
+            return FeedbackResponse(id=str(feedback.id), assessment_id=str(feedback.assessment_id), rating=feedback.rating, was_accurate=feedback.was_accurate, comment=feedback.comment, created_at=feedback.created_at.isoformat(), updated_at=feedback.updated_at.isoformat())
 
     return app
 

@@ -6,6 +6,12 @@ import os
 @dataclass(frozen=True)
 class Settings:
     model_dir: Path = Path(__file__).parent / "models"
+    database_url: str | None = None
+    supabase_url: str | None = None
+    supabase_service_role_key: str | None = None
+    supabase_jwt_secret: str | None = None
+    supabase_jwks_url: str | None = None
+    supabase_jwt_audience: str = "authenticated"
     max_upload_bytes: int = 10 * 1024 * 1024
     max_image_width: int = 4096
     max_image_height: int = 4096
@@ -14,12 +20,28 @@ class Settings:
     minor_coverage_threshold: float = 0.10
     moderate_coverage_threshold: float = 0.35
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://localhost:4173")
+    supabase_storage_bucket: str = "assessment-images"
+    image_signed_url_ttl: int = 3600
+    yolo_model_version: str = "yolo_best.pt"
+    cnn_model_version: str = "cnn_best.keras"
+    inference_version: str = "3.0.0"
 
     @classmethod
     def from_env(cls) -> "Settings":
         origins = tuple(filter(None, os.getenv("WORTHIT_CORS_ORIGINS", "http://localhost:5173,http://localhost:4173").split(",")))
         return cls(
             model_dir=Path(os.getenv("WORTHIT_MODEL_DIR", str(cls.model_dir))),
+            database_url=os.getenv("DATABASE_URL"),
+            supabase_url=os.getenv("SUPABASE_URL"),
+            supabase_service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY"),
+            supabase_jwt_secret=os.getenv("SUPABASE_JWT_SECRET"),
+            supabase_jwks_url=os.getenv("SUPABASE_JWKS_URL"),
+            supabase_jwt_audience=os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated"),
             max_upload_bytes=int(os.getenv("WORTHIT_MAX_UPLOAD_BYTES", str(cls.max_upload_bytes))),
             cors_origins=origins,
+            supabase_storage_bucket=os.getenv("SUPABASE_STORAGE_BUCKET", cls.supabase_storage_bucket),
+            image_signed_url_ttl=int(os.getenv("WORTHIT_IMAGE_SIGNED_URL_TTL", str(cls.image_signed_url_ttl))),
+            yolo_model_version=os.getenv("WORTHIT_YOLO_MODEL_VERSION", cls.yolo_model_version),
+            cnn_model_version=os.getenv("WORTHIT_CNN_MODEL_VERSION", cls.cnn_model_version),
+            inference_version=os.getenv("WORTHIT_INFERENCE_VERSION", cls.inference_version),
         )
