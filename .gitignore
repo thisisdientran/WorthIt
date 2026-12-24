@@ -47,3 +47,4 @@ coverage/
 
 # macOS
 .DS_Store
+.neon
