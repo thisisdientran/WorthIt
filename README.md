@@ -14,7 +14,7 @@ The project was built to make a common secondhand-device question easier to inve
 - Rule-based condition grades: `Intact`, `Minor`, `Moderate`, `Severe`, and `Uncertain`.
 - Explicit loading, retry, validation, unavailable-service, and uncertain-result states.
 - Downloadable JSON assessment report.
-- In-memory backend processing; uploaded images are not intentionally persisted.
+- Guest processing is in-memory; authenticated V3 assessments persist metadata and images through the configured storage adapter.
 - Experimental-use disclaimer and a clear explanation that bounding-box coverage is not cracked-pixel coverage.
 
 ## Demo & screenshots
@@ -87,7 +87,7 @@ flowchart LR
     RESP --> FE
 ```
 
-The backend loads both models once during FastAPI startup. Guest requests are processed in memory. Authenticated V3 requests persist assessment metadata in PostgreSQL and store images through a configurable private storage adapter: local filesystem storage for Docker development or Supabase Storage for deployments that use it.
+The backend loads both models once during FastAPI startup. Guest requests are processed in memory. Authenticated V3 requests persist assessment metadata in PostgreSQL and store images through a configurable private storage adapter. Authentication uses Neon Managed Better Auth; local filesystem storage remains the default development storage, while the legacy Supabase Storage adapter is independent and optional.
 
 ## Machine learning approach
 
@@ -301,7 +301,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open `http://localhost:8080`. The browser calls the API at `http://localhost:8000`; the Docker-only hostname `server` is not exposed to browser JavaScript. Guest assessment works without Supabase credentials. Authenticated V3 mode additionally requires the Supabase frontend and backend values in `.env`.
+Open `http://localhost:8080`. The browser calls the API at `http://localhost:8000`; the Docker-only hostname `server` is not exposed to browser JavaScript. Guest assessment works without Neon credentials. Authenticated V3 mode requires the public `VITE_NEON_AUTH_URL` in the frontend environment and `NEON_AUTH_BASE_URL`, `NEON_AUTH_JWKS_URL`, and optionally `NEON_AUTH_ISSUER`/`NEON_AUTH_AUDIENCE` in the backend environment.
 
 Run the database migration in a one-off server container:
 
@@ -324,6 +324,31 @@ docker compose down
 ```
 
 The original virtual-environment and npm startup commands above remain supported. Do not use `docker compose down -v` unless you intentionally want to remove the PostgreSQL and assessment-image volumes.
+
+### Neon Auth configuration
+
+WorthIt uses Neon Managed Better Auth with Neon’s official Supabase-compatible adapter. The frontend calls `signUp`, `signInWithPassword`, `getSession`, `onAuthStateChange`, and `signOut` through Neon; application data continues to flow through FastAPI.
+
+For local development, configure `client/.env.local` with the branch Auth URL:
+
+```bash
+VITE_NEON_AUTH_URL=https://your-branch.neonauth.region.aws.neon.tech/database/auth
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+Configure the backend values in `.env` or the server environment:
+
+```bash
+NEON_AUTH_BASE_URL=https://your-branch.neonauth.region.aws.neon.tech/database/auth
+NEON_AUTH_JWKS_URL=https://your-branch.neonauth.region.aws.neon.tech/database/auth/.well-known/jwks.json
+NEON_AUTH_ISSUER=https://your-branch.neonauth.region.aws.neon.tech
+# Optional override; blank validates the audience against the Neon issuer origin:
+NEON_AUTH_AUDIENCE=
+```
+
+The backend validates the Neon JWKS signature, issuer origin, subject, expiration, and configured audience. If `NEON_AUTH_ISSUER` is blank, it derives the issuer origin from `NEON_AUTH_BASE_URL` because Neon’s JWT issuer omits the database `/auth` path. It stores identity as the `(auth_issuer, auth_subject)` pair, so application users remain independent of Neon’s `neon_auth` tables.
+
+Existing Supabase password hashes cannot be imported into Neon Auth because the hashing algorithms differ. Users must register again or use a supported OAuth flow. Supabase-related variables and the Supabase Python package remain only for the optional storage adapter; they are not used for authentication.
 
 ## API documentation
 

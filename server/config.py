@@ -7,11 +7,12 @@ import os
 class Settings:
     model_dir: Path = Path(__file__).parent / "models"
     database_url: str | None = None
+    neon_auth_base_url: str | None = None
+    neon_auth_jwks_url: str | None = None
+    neon_auth_issuer: str | None = None
+    neon_auth_audience: str | None = None
     supabase_url: str | None = None
     supabase_service_role_key: str | None = None
-    supabase_jwt_secret: str | None = None
-    supabase_jwks_url: str | None = None
-    supabase_jwt_audience: str = "authenticated"
     max_upload_bytes: int = 10 * 1024 * 1024
     max_image_width: int = 4096
     max_image_height: int = 4096
@@ -35,11 +36,12 @@ class Settings:
         return cls(
             model_dir=Path(os.getenv("WORTHIT_MODEL_DIR", str(cls.model_dir))),
             database_url=os.getenv("DATABASE_URL"),
+            neon_auth_base_url=os.getenv("NEON_AUTH_BASE_URL"),
+            neon_auth_jwks_url=os.getenv("NEON_AUTH_JWKS_URL"),
+            neon_auth_issuer=os.getenv("NEON_AUTH_ISSUER"),
+            neon_auth_audience=os.getenv("NEON_AUTH_AUDIENCE") or None,
             supabase_url=os.getenv("SUPABASE_URL"),
             supabase_service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY"),
-            supabase_jwt_secret=os.getenv("SUPABASE_JWT_SECRET"),
-            supabase_jwks_url=os.getenv("SUPABASE_JWKS_URL"),
-            supabase_jwt_audience=os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated"),
             max_upload_bytes=int(os.getenv("WORTHIT_MAX_UPLOAD_BYTES", str(cls.max_upload_bytes))),
             cors_origins=origins,
             supabase_storage_bucket=os.getenv("SUPABASE_STORAGE_BUCKET", cls.supabase_storage_bucket),

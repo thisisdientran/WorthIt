@@ -53,6 +53,7 @@ def to_assessment_response(assessment, image_url: str | None = None) -> Assessme
         },
         bounding_box_coverage=float(assessment.bounding_box_coverage),
         condition_grade=assessment.condition_grade,
+        crack_count=assessment.crack_count,
         yolo_model_version=assessment.yolo_model_version,
         cnn_model_version=assessment.cnn_model_version,
         inference_version=assessment.inference_version,

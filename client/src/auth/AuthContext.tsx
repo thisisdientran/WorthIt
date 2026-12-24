@@ -1,10 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import type { Session, User } from '@supabase/supabase-js'
-import { isSupabaseConfigured, supabase } from '../services/supabase'
+import { isNeonAuthConfigured, neonAuth, type NeonSession, type NeonUser } from '../services/neonAuth'
 
 interface AuthContextValue {
-  user: User | null
-  session: Session | null
+  user: NeonUser | null
+  session: NeonSession | null
   loading: boolean
   configured: boolean
   signIn: (email: string, password: string) => Promise<void>
@@ -15,13 +14,13 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<NeonSession | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (!supabase) { setLoading(false); return }
-    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setLoading(false) })
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession))
+    if (!neonAuth) { setLoading(false); return }
+    neonAuth.getSession().then(({ data }) => { setSession(data.session); setLoading(false) })
+    const { data: listener } = neonAuth.onAuthStateChange((_event, nextSession) => setSession(nextSession))
     return () => listener.subscription.unsubscribe()
   }, [])
 
@@ -29,21 +28,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     user: session?.user ?? null,
     session,
     loading,
-    configured: isSupabaseConfigured,
+    configured: isNeonAuthConfigured,
     signIn: async (email, password) => {
-      if (!supabase) throw new Error('Supabase Auth is not configured.')
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      if (!neonAuth) throw new Error('Neon Auth is not configured.')
+      const { error } = await neonAuth.signInWithPassword({ email, password })
       if (error) throw error
     },
     signUp: async (email, password) => {
-      if (!supabase) throw new Error('Supabase Auth is not configured.')
-      const { data, error } = await supabase.auth.signUp({ email, password })
+      if (!neonAuth) throw new Error('Neon Auth is not configured.')
+      const { data, error } = await neonAuth.signUp({ email, password })
       if (error) throw error
       return !data.session
     },
     signOut: async () => {
-      if (!supabase) return
-      const { error } = await supabase.auth.signOut()
+      if (!neonAuth) return
+      const { error } = await neonAuth.signOut()
       if (error) throw error
     },
   }), [loading, session])

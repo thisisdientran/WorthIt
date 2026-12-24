@@ -8,7 +8,7 @@ WORKDIR /app
 
 # Runtime libraries used by Pillow, OpenCV/Ultralytics, and TensorFlow.
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y libglib2.0-0 libgl1 \
+    && apt-get install --no-install-recommends -y ca-certificates libglib2.0-0 libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY server/requirements.txt /app/server/requirements.txt

@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 
 from .config import Settings
-from .auth import SupabaseTokenVerifier, current_user_dependency
+from .auth import NeonTokenVerifier, current_user_dependency
 from .assessment_service import assessment_storage_path, read_assessment_image, to_assessment_response
 from .db.models import Assessment, Feedback, User
 from .db.session import create_database_engine, create_session_factory
@@ -20,9 +20,9 @@ from .storage import LocalFilesystemStorage, StorageError, SupabaseStorage
 from sqlalchemy import func, select
 
 
-def create_app(*, settings: Settings | None = None, load_on_startup: bool = True, token_verifier: SupabaseTokenVerifier | None = None, session_factory=None, storage_service=None) -> FastAPI:
+def create_app(*, settings: Settings | None = None, load_on_startup: bool = True, token_verifier: NeonTokenVerifier | None = None, session_factory=None, storage_service=None) -> FastAPI:
     app_settings = settings or Settings.from_env()
-    verifier = token_verifier or SupabaseTokenVerifier(app_settings)
+    verifier = token_verifier or NeonTokenVerifier(app_settings)
     db_factory = session_factory
     if db_factory is None and app_settings.database_url:
         db_factory = create_session_factory(create_database_engine(app_settings.database_url))
@@ -90,12 +90,12 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Persistent assessments are not configured.")
 
     def find_user(session, current_user):
-        return session.scalar(select(User).where(User.auth_subject == current_user.id))
+        return session.scalar(select(User).where(User.auth_issuer == current_user.issuer, User.auth_subject == current_user.id))
 
     def ensure_user(session, current_user):
         user = find_user(session, current_user)
         if user is None:
-            user = User(auth_subject=current_user.id, email=current_user.email)
+            user = User(auth_issuer=current_user.issuer, auth_subject=current_user.id, email=current_user.email)
             session.add(user)
             session.flush()
         elif current_user.email and user.email != current_user.email:
