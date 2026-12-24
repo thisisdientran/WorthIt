@@ -1,0 +1,33 @@
+services:
+  server:
+    command: ["python", "-m", "uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    volumes:
+      - ./server:/app/server
+      - ./tests:/app/tests
+      - ./server/models/yolo_best.pt:/app/server/models/yolo_best.pt:ro
+      - ./server/models/cnn_best.keras:/app/server/models/cnn_best.keras:ro
+      - worthit_assessment_images:/app/server/storage
+    healthcheck:
+      start_period: 180s
+
+  client:
+    build:
+      target: development
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+      VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:-}
+    ports: !reset
+      - "${CLIENT_DEV_PORT:-5173}:5173"
+    volumes:
+      - ./client:/app
+      - worthit_client_node_modules:/app/node_modules
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://localhost:5173/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  worthit_client_node_modules:

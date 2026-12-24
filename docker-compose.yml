@@ -17,5 +17,60 @@ services:
       timeout: 5s
       retries: 10
 
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-worthit}:${POSTGRES_PASSWORD:-worthit-local-password}@postgres:5432/${POSTGRES_DB:-worthit}
+      WORTHIT_MODEL_DIR: /app/server/models
+      WORTHIT_STORAGE_BACKEND: ${WORTHIT_STORAGE_BACKEND:-local}
+      WORTHIT_LOCAL_STORAGE_DIR: /app/server/storage
+      WORTHIT_LOCAL_STORAGE_PUBLIC_URL: ${WORTHIT_LOCAL_STORAGE_PUBLIC_URL:-http://localhost:8000}
+      WORTHIT_CORS_ORIGINS: ${WORTHIT_CORS_ORIGINS:-http://localhost:5173,http://localhost:4173,http://localhost:8080}
+      WORTHIT_MAX_UPLOAD_BYTES: ${WORTHIT_MAX_UPLOAD_BYTES:-10485760}
+      WORTHIT_IMAGE_SIGNED_URL_TTL: ${WORTHIT_IMAGE_SIGNED_URL_TTL:-3600}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:-}
+      SUPABASE_JWKS_URL: ${SUPABASE_JWKS_URL:-}
+      SUPABASE_JWT_AUDIENCE: ${SUPABASE_JWT_AUDIENCE:-authenticated}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-assessment-images}
+    ports:
+      - "${SERVER_PORT:-8000}:8000"
+    volumes:
+      - ./server/models:/app/server/models:ro
+      - worthit_assessment_images:/app/server/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  client:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+      target: ${WORTHIT_CLIENT_TARGET:-production}
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+        VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:-}
+    ports:
+      - "${CLIENT_PORT:-8080}:80"
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://localhost/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
 volumes:
   worthit_postgres_data:
+  worthit_assessment_images:

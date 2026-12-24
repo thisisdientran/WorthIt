@@ -87,7 +87,7 @@ flowchart LR
     RESP --> FE
 ```
 
-The backend loads both models once during FastAPI startup. Each request is processed in memory and returns JSON; there is no database, authentication layer, or image storage service.
+The backend loads both models once during FastAPI startup. Guest requests are processed in memory. Authenticated V3 requests persist assessment metadata in PostgreSQL and store images through a configurable private storage adapter: local filesystem storage for Docker development or Supabase Storage for deployments that use it.
 
 ## Machine learning approach
 
@@ -283,6 +283,47 @@ python -m pytest -q
 ```
 
 The current tests cover grading boundaries, union bounding-box coverage, and CNN preprocessing shape/dtype behavior.
+
+### Docker Compose quick start
+
+Docker Compose runs PostgreSQL, the FastAPI server, and the React client. Model checkpoints are intentionally mounted from the host and are not copied into the server image.
+
+Prerequisites:
+
+- Docker Desktop or Docker Engine with Compose v2
+- `server/models/yolo_best.pt`
+- `server/models/cnn_best.keras`
+
+Copy the example environment file and start the production-style local stack:
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+Open `http://localhost:8080`. The browser calls the API at `http://localhost:8000`; the Docker-only hostname `server` is not exposed to browser JavaScript. Guest assessment works without Supabase credentials. Authenticated V3 mode additionally requires the Supabase frontend and backend values in `.env`.
+
+Run the database migration in a one-off server container:
+
+```bash
+docker compose run --rm server alembic -c server/alembic.ini upgrade head
+```
+
+For hot reload during development:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+The development client is available at `http://localhost:5173` and the API at `http://localhost:8000`. Source directories are mounted into the containers; PostgreSQL data and local assessment images use named persistent volumes.
+
+Stop containers without deleting data:
+
+```bash
+docker compose down
+```
+
+The original virtual-environment and npm startup commands above remain supported. Do not use `docker compose down -v` unless you intentionally want to remove the PostgreSQL and assessment-image volumes.
 
 ## API documentation
 
