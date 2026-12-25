@@ -1,8 +1,8 @@
 ---
 name: Technical task
-about: Track maintenance, refactoring, infrastructure, or developer-experience work
+about: Track maintenance, refactoring, infrastructure, or developer experience work
 title: "chore: "
-labels: [technical-task, needs-triage]
+labels: ["technical-task", "needs-triage"]
 assignees: []
 ---
 
@@ -12,7 +12,7 @@ What technical outcome is needed, and why?
 
 ## Scope
 
-Describe the components, services, workflows, or documentation affected.
+Describe the components, services, workflows, or documentation affected, including ownership.
 
 ## Implementation notes
 
@@ -22,8 +22,8 @@ List constraints, dependencies, migration steps, or design considerations.
 
 - [ ] The agreed technical outcome is complete.
 - [ ] Existing behavior and interfaces remain compatible, or changes are documented.
-- [ ] Relevant tests, checks, and documentation are updated.
-- [ ] Rollback or follow-up work is identified when applicable.
+- [ ] Relevant tests/checks and documentation are updated.
+- [ ] Security, rollback, and follow-up work are identified where applicable.
 
 ## Additional context
 

@@ -12,10 +12,11 @@
 
 ## Testing checklist
 
-- [ ] I ran the relevant automated tests.
-- [ ] I ran the relevant build, type-check, lint, or validation commands.
-- [ ] I tested the changed behavior manually where applicable.
+- [ ] I ran relevant automated tests and recorded the command/result.
+- [ ] I ran relevant build, type-check, lint, or validation commands and recorded the command/result.
+- [ ] I tested changed behavior manually where applicable.
 - [ ] I added or updated tests for behavior changes.
+- [ ] I checked for secrets, personal data, generated output, and unrelated changes.
 
 ## Screenshots if applicable
 

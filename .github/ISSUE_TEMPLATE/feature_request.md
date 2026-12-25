@@ -1,28 +1,28 @@
 ---
 name: Feature request
-about: Suggest an improvement or new capability
+about: Propose a user-focused improvement
 title: "feat: "
-labels: [enhancement, needs-triage]
+labels: ["enhancement", "needs-triage"]
 assignees: []
 ---
 
-## Problem
+## Problem and user value
 
-What user or team problem should this feature solve?
+What problem should this solve, and who benefits?
 
 ## Proposed solution
 
-Describe the expected behavior and user experience.
+Describe the expected behavior and user experience. Include relevant scope.
 
 ## Alternatives considered
 
-What other approaches or workarounds did you consider?
+What alternatives or workarounds did you consider?
 
 ## Acceptance criteria
 
-- [ ] The intended behavior is implemented and documented where needed.
-- [ ] Relevant validation, error, and empty states are handled.
-- [ ] Appropriate tests or verification steps are included.
+- [ ] User-visible behavior and edge states are implemented.
+- [ ] Relevant tests or verification steps are included.
+- [ ] Documentation, configuration, and security impact are addressed where needed.
 
 ## Additional context
 

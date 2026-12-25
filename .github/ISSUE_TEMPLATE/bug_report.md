@@ -2,11 +2,11 @@
 name: Bug report
 about: Report a reproducible problem
 title: "fix: "
-labels: [bug, needs-triage]
+labels: ["bug", "needs-triage"]
 assignees: []
 ---
 
-## Description
+## Summary
 
 Briefly describe what went wrong.
 
@@ -22,7 +22,7 @@ What did you expect to happen?
 
 ## Actual behavior
 
-What happened instead? Include relevant error messages or logs, without secrets.
+What happened instead? Include relevant errors or logs, without secrets or personal data.
 
 ## Environment
 
@@ -34,7 +34,7 @@ What happened instead? Include relevant error messages or logs, without secrets.
 
 - [ ] The root cause is identified and addressed.
 - [ ] A regression test or documented verification covers the fix.
-- [ ] No credentials, API keys, or personal data are included in the report.
+- [ ] Security, privacy, and compatibility impact are reviewed.
 
 ## Additional context
 
