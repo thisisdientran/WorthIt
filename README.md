@@ -11,6 +11,7 @@ The model design and evaluation are documented in the accompanying research pape
 - [Contributing](CONTRIBUTING.md) — onboarding, setup, issues, branches, PRs, testing, and Definition of Done.
 - [Team roles](docs/TEAM_ROLES.md) — simulated engineering ownership and cross-role collaboration.
 - [Git workflow](docs/GIT_WORKFLOW.md) — beginner-friendly branching, review, synchronization, recovery, and safety guidance.
+- [Deployment preparation](docs/DEPLOYMENT.md) — Vercel, Cloud Run compatibility, runtime variables, security controls, and rollout steps.
 
 ## Features
 
@@ -306,7 +307,7 @@ The current tests cover grading boundaries, union bounding-box coverage, and CNN
 
 ### Docker Compose quick start
 
-Docker Compose runs PostgreSQL, the FastAPI server, and the React client. Model checkpoints are intentionally mounted from the host and are not copied into the server image.
+Docker Compose runs PostgreSQL, the FastAPI server, and the React client. The local Compose stack mounts model checkpoints read-only for easy iteration; the production API image includes the tracked checkpoints so a deployment is reproducible.
 
 Prerequisites:
 

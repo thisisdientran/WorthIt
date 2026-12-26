@@ -5,11 +5,12 @@ import uuid
 from uuid import UUID
 from typing import AsyncIterator
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
 
 from .config import Settings
+from .controls import InMemoryRateLimiter, InferenceCapacityError, InferenceController
 from .auth import NeonTokenVerifier, current_user_dependency
 from .assessment_service import assessment_storage_path, read_assessment_image, to_assessment_response
 from .db.models import Assessment, Feedback, User
@@ -32,6 +33,8 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
             storage = LocalFilesystemStorage(app_settings)
         elif app_settings.storage_backend == "s3" and app_settings.s3_bucket and app_settings.s3_endpoint_url:
             storage = S3CompatibleStorage(app_settings)
+    guest_limiter = InMemoryRateLimiter(app_settings.guest_rate_limit_requests, app_settings.guest_rate_limit_window_seconds)
+    inference_controller = InferenceController(app_settings.max_concurrent_inferences, app_settings.inference_queue_timeout_seconds)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -60,7 +63,20 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         return AuthUserResponse(id=current_user.id, email=current_user.email)
 
     @app.post("/api/assess", response_model=AssessmentResponse)
-    async def assess(file: UploadFile = File(...)) -> AssessmentResponse:
+    async def assess(request: Request, file: UploadFile = File(...)) -> AssessmentResponse:
+        forwarded_for = request.headers.get("x-forwarded-for")
+        client_key = forwarded_for.split(",", 1)[0].strip() if forwarded_for else (request.client.host if request.client else "unknown")
+        rate_limit = guest_limiter.check(client_key or "unknown")
+        if not rate_limit.allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Guest assessment rate limit exceeded. Try again later.",
+                headers={
+                    "Retry-After": str(rate_limit.retry_after_seconds),
+                    "X-RateLimit-Limit": str(app_settings.guest_rate_limit_requests),
+                    "X-RateLimit-Remaining": "0",
+                },
+            )
         if not file.content_type or not file.content_type.startswith("image/"):
             raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Upload a JPEG, PNG, or WebP image.")
         contents = await file.read(app_settings.max_upload_bytes + 1)
@@ -81,7 +97,9 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         if models is None:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Assessment models are not loaded.")
         try:
-            return AssessmentResponse(**assess_image(image, models, app_settings))
+            return AssessmentResponse(**await inference_controller.run(assess_image, image, models, app_settings))
+        except InferenceCapacityError:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Assessment capacity is temporarily unavailable.") from None
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Assessment failed while running the models.") from exc
 
@@ -133,7 +151,9 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
         if models is None:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Assessment models are not loaded.")
         try:
-            result = assess_image(image, models, app_settings)
+            result = await inference_controller.run(assess_image, image, models, app_settings)
+        except InferenceCapacityError:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Assessment capacity is temporarily unavailable.") from None
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Assessment failed while running the models.") from exc
         assessment_id = uuid.uuid4()

@@ -17,6 +17,9 @@
 **/.ruff_cache
 **/.hypothesis
 server/models/
+!server/models/
+!server/models/*.pt
+!server/models/*.keras
 server/storage/
 datasets/
 runs/
