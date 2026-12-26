@@ -23,6 +23,13 @@ WorthIt - AI smartphone condition assessment.
 - Run relevant tests, lint and build checks.
 - Report changed files and unresolved issues.
 - Never claim tests passed without running them.
+- Verify the current branch and working-tree status before editing.
+- Follow the assigned GitHub issue and role in docs/TEAM_ROLES.md.
+- Respect file ownership boundaries and coordinate before changing shared contracts.
+- Avoid unrelated changes, drive-by refactors, and generated artifacts.
+- Report the exact commands run and their actual results.
+- Suggest a Conventional Commit message and pull request description at handoff.
+- Never commit, push, merge, force-push, or delete branches without explicit approval.
 
 ## Safety
 - Never expose API keys or credentials.

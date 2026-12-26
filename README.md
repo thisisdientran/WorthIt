@@ -4,6 +4,12 @@ WorthIt is an experimental smartphone screen condition assessment tool. A user u
 
 The project was built to make a common secondhand-device question easier to investigate: is a screen visibly intact, lightly damaged, or in need of closer inspection? WorthIt is a decision-support prototype, not a diagnostic or warranty system.
 
+## Contribution guides
+
+- [Contributing](CONTRIBUTING.md) — onboarding, setup, issues, branches, PRs, testing, and Definition of Done.
+- [Team roles](docs/TEAM_ROLES.md) — simulated engineering ownership and cross-role collaboration.
+- [Git workflow](docs/GIT_WORKFLOW.md) — beginner-friendly branching, review, synchronization, recovery, and safety guidance.
+
 ## Features
 
 - Responsive React/Vite interface for uploading a smartphone photo.
