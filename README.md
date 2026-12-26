@@ -4,6 +4,8 @@ WorthIt is an experimental smartphone screen condition assessment tool. A user u
 
 The project was built to make a common secondhand-device question easier to investigate: is a screen visibly intact, lightly damaged, or in need of closer inspection? WorthIt is a decision-support prototype, not a diagnostic or warranty system.
 
+The model design and evaluation are documented in the accompanying research paper, [*Screen Quality Assessment: Finding Smartphone Screen Cracks with YOLOv8 and EfficientNetB0*](https://drive.google.com/file/d/1pCgv_ceol4Ve8D9NA9Kbs43AIlNmeyms/view?usp=sharing), by Nishanth Nagesh and Dien Tran. The paper describes the training data, preprocessing, dual-model inference pipeline, grading rules, and experimental limitations summarized below.
+
 ## Contribution guides
 
 - [Contributing](CONTRIBUTING.md) — onboarding, setup, issues, branches, PRs, testing, and Definition of Done.
@@ -101,7 +103,9 @@ The backend loads both models once during FastAPI startup. Guest requests are pr
 
 The custom YOLOv8n model detects visible crack/damage regions and returns bounding boxes, class IDs, class names, and confidence scores. The backend uses the existing inference confidence threshold of `0.25`.
 
-The training notebook uses the Roboflow-exported detection dataset, 640px training images, and a 30-epoch training run. The resulting checkpoint is loaded from `server/models/yolo_best.pt`.
+The paper reports that the model was fine-tuned from COCO-pretrained YOLOv8n weights on a Roboflow-exported cracked-screen dataset: 930 training images, 40 validation images, and 36 test images. Training used 640px images and a 30-epoch run. The resulting checkpoint is loaded from `server/models/yolo_best.pt`.
+
+YOLOv8n performs detection in one pass by extracting multi-scale visual features and predicting crack boxes without anchor-based detection heads. Non-maximum suppression removes duplicate detections. The model was optimized with AdamW and the YOLOv8 combination of box regression, classification, and distribution focal losses.
 
 ### EfficientNetB0 classification
 
@@ -112,7 +116,7 @@ The classifier uses an ImageNet-pretrained EfficientNetB0 backbone with its conv
 - Dropout of `0.3`
 - One sigmoid output for intact/damaged classification
 
-The training notebook resizes images to `224×224`. The inference path converts the image to RGB, resizes it to `224×224`, converts it to `float32`, and adds a batch dimension. It deliberately does not add external normalization because the saved EfficientNet model includes its own input rescaling behavior.
+The paper describes training on the Kaggle sample with 49 training images, 11 validation images, and 11 test images. The inference path converts the image to RGB, resizes it to `224×224`, converts it to `float32`, and adds a batch dimension. It deliberately does not add external normalization because the saved EfficientNet model includes its own input rescaling behavior.
 
 The existing CNN threshold is preserved: a score `>= 0.5` is labeled `Damaged`; a score below `0.5` is labeled `Intact`.
 
@@ -132,7 +136,7 @@ Coverage is calculated as the union of clipped YOLO rectangles divided by image 
 
 ## Model performance
 
-The following figures are recorded in the checked-in notebooks. They are dataset-specific experiment results, not production guarantees.
+The following figures are reported in the research paper and checked-in notebooks. They are dataset-specific experiment results, not production guarantees.
 
 ### YOLOv8n test evaluation
 
@@ -156,7 +160,17 @@ The CNN notebook reports results on an 11-image held-out test split:
 
 ### External check
 
-The notebook also evaluates the CNN on 36 Roboflow test images and reports `0.8889` as “damage recall.” However, the notebook’s calculation increments `correct` when the model predicts `Damaged` and `incorrect` otherwise; it does not compare predictions with per-image ground-truth labels. This number is therefore an exploratory notebook result, not a verified recall metric.
+The paper reports that YOLOv8n detected damage in `11 of 95` images from the external Broken Interfaces dataset. This result is an external detection count, not a complete precision, recall, or mAP evaluation because per-image prediction outputs were not retained for analysis.
+
+### Interpretation and limitations
+
+The paper highlights several reasons not to treat these results as production accuracy:
+
+- The held-out splits are small, and possible similarity or duplication within the source data was not fully verified for the Roboflow split.
+- External smartphone images differ in screen content, lighting, camera angle, and background from the training images, creating domain shift.
+- YOLO bounding boxes can cover most of a display even when the visible crack occupies a much smaller area. WorthIt therefore reports bounding-box coverage as a grading signal, not as a percentage of cracked pixels.
+- The classifier and detector can disagree; WorthIt reports `Uncertain` rather than forcing a condition grade in that case.
+- More diverse data, saved external prediction outputs, false-positive analysis, threshold validation, and segmentation-based damage measurement remain future work.
 
 ## Project structure
 
