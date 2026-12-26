@@ -1,0 +1,30 @@
+# Keep the Cloud Build context limited to deployment inputs.
+.git/
+.gitignore
+.gcloudignore
+
+# Never upload credentials or local configuration.
+.env*
+**/.env*
+
+# Local environments, dependencies, generated files, and datasets.
+.venv/
+**/.venv/
+node_modules/
+**/node_modules/
+datasets/
+**/datasets/
+runs/
+notebooks/
+coverage/
+reports/
+server/storage/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/*.tsbuildinfo
+
+# The production Dockerfile needs the tracked model checkpoints.
+!server/models/
+!server/models/*.pt
+!server/models/*.keras

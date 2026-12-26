@@ -14,6 +14,10 @@ class Settings:
     max_upload_bytes: int = 10 * 1024 * 1024
     max_image_width: int = 4096
     max_image_height: int = 4096
+    guest_rate_limit_requests: int = 10
+    guest_rate_limit_window_seconds: int = 60
+    max_concurrent_inferences: int = 1
+    inference_queue_timeout_seconds: float = 30.0
     yolo_confidence: float = 0.25
     cnn_damage_threshold: float = 0.5
     minor_coverage_threshold: float = 0.10
@@ -34,7 +38,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        origins = tuple(filter(None, os.getenv("WORTHIT_CORS_ORIGINS", "http://localhost:5173,http://localhost:4173").split(",")))
+        origins = tuple(filter(None, (origin.strip() for origin in os.getenv("WORTHIT_CORS_ORIGINS", "http://localhost:5173,http://localhost:4173").split(","))))
         return cls(
             model_dir=Path(os.getenv("WORTHIT_MODEL_DIR", str(cls.model_dir))),
             database_url=os.getenv("DATABASE_URL"),
@@ -43,6 +47,10 @@ class Settings:
             neon_auth_issuer=os.getenv("NEON_AUTH_ISSUER"),
             neon_auth_audience=os.getenv("NEON_AUTH_AUDIENCE") or None,
             max_upload_bytes=int(os.getenv("WORTHIT_MAX_UPLOAD_BYTES", str(cls.max_upload_bytes))),
+            guest_rate_limit_requests=int(os.getenv("WORTHIT_GUEST_RATE_LIMIT_REQUESTS", str(cls.guest_rate_limit_requests))),
+            guest_rate_limit_window_seconds=int(os.getenv("WORTHIT_GUEST_RATE_LIMIT_WINDOW_SECONDS", str(cls.guest_rate_limit_window_seconds))),
+            max_concurrent_inferences=int(os.getenv("WORTHIT_MAX_CONCURRENT_INFERENCES", str(cls.max_concurrent_inferences))),
+            inference_queue_timeout_seconds=float(os.getenv("WORTHIT_INFERENCE_QUEUE_TIMEOUT_SECONDS", str(cls.inference_queue_timeout_seconds))),
             cors_origins=origins,
             storage_backend=os.getenv("WORTHIT_STORAGE_BACKEND", cls.storage_backend).lower(),
             local_storage_dir=Path(os.getenv("WORTHIT_LOCAL_STORAGE_DIR", str(cls.local_storage_dir))),
