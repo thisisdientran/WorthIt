@@ -93,7 +93,7 @@ flowchart LR
     RESP --> FE
 ```
 
-The backend loads both models once during FastAPI startup. Guest requests are processed in memory. Authenticated V3 requests persist assessment metadata in PostgreSQL and store images through a configurable private storage adapter. Authentication uses Neon Managed Better Auth; local filesystem storage remains the default development storage, while the legacy Supabase Storage adapter is independent and optional.
+The backend loads both models once during FastAPI startup. Guest requests are processed in memory. Authenticated V3 requests persist assessment metadata in PostgreSQL and store images through a configurable private storage adapter. Authentication uses Neon Managed Better Auth; local filesystem storage remains the default development storage and S3-compatible storage is available for production.
 
 ## Machine learning approach
 
@@ -354,7 +354,15 @@ NEON_AUTH_AUDIENCE=
 
 The backend validates the Neon JWKS signature, issuer origin, subject, expiration, and configured audience. If `NEON_AUTH_ISSUER` is blank, it derives the issuer origin from `NEON_AUTH_BASE_URL` because Neon’s JWT issuer omits the database `/auth` path. It stores identity as the `(auth_issuer, auth_subject)` pair, so application users remain independent of Neon’s `neon_auth` tables.
 
-Existing Supabase password hashes cannot be imported into Neon Auth because the hashing algorithms differ. Users must register again or use a supported OAuth flow. Supabase-related variables and the Supabase Python package remain only for the optional storage adapter; they are not used for authentication.
+Existing Supabase password hashes cannot be imported into Neon Auth because the hashing algorithms differ. Users must register again or use a supported OAuth flow.
+
+### Private image storage
+
+WorthIt uses `LocalFilesystemStorage` during local development and `S3CompatibleStorage` for production object storage. Set `WORTHIT_STORAGE_BACKEND=local` or `WORTHIT_STORAGE_BACKEND=s3` on the backend. The S3 adapter uses boto3, supports Neon Object Storage and other S3-compatible providers, and requires path-style addressing for Neon.
+
+Configure the production adapter with `WORTHIT_S3_BUCKET`, `WORTHIT_S3_ENDPOINT_URL`, `WORTHIT_S3_REGION`, `WORTHIT_S3_ACCESS_KEY_ID`, and `WORTHIT_S3_SECRET_ACCESS_KEY`. Neon also provides equivalent `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` variables; the adapter accepts those as fallbacks. Keep the bucket private and keep all credentials on the FastAPI server.
+
+Assessment image URLs are generated only after the backend verifies the authenticated owner and are short-lived presigned GET URLs. Local images are served through an authenticated FastAPI route. Guest assessments are processed in memory and are not stored.
 
 ## API documentation
 

@@ -48,3 +48,6 @@ coverage/
 # macOS
 .DS_Store
 .neon
+
+#image
+gitguide.png
