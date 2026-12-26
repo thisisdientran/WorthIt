@@ -28,9 +28,16 @@ The model design and evaluation are documented in the accompanying research pape
 
 ## Demo & screenshots
 
-There is no deployed live demo URL in this repository yet.
+The public guest demo is deployed with Vercel and Cloud Run:
 
-**Future live demo:** `TBD`
+- **Frontend:** [worthit-sigma-seven.vercel.app](https://worthit-sigma-seven.vercel.app)
+- **Backend health:** [worthit-api-wusclep5ya-as.a.run.app/api/health](https://worthit-api-wusclep5ya-as.a.run.app/api/health)
+
+The deployed frontend uses the Cloud Run API and has Vercel Authentication
+disabled so guest users can access the assessment flow. The backend was
+verified with a real image upload and returned a successful assessment. This
+deployment is guest-only: assessments are processed in memory and are not
+persisted.
 
 The following placeholders are intended to be replaced with committed screenshots:
 
@@ -41,6 +48,26 @@ The following placeholders are intended to be replaced with committed screenshot
 | Landing page | `docs/screenshots/landing.png` |
 | Upload and crop flow | `docs/screenshots/crop.png` |
 | Assessment result | `docs/screenshots/results.png` |
+
+### Production guest deployment
+
+The current production deployment uses:
+
+- Vercel for the React/Vite frontend.
+- Google Cloud Run for the FastAPI inference backend in `asia-southeast1`.
+- One vCPU, 2 GiB memory, request-based billing, concurrency `1`, minimum
+  instances `0`, and maximum instances `1`.
+- A startup probe at `/api/health` and a 120-second request timeout to allow
+  for model loading and inference.
+- Exact-origin CORS for `https://worthit-sigma-seven.vercel.app`.
+- Guest rate limiting, a 10 MB upload limit, and one inference at a time per
+  container.
+
+The deployment has a $3 Cloud Run budget cap, a $5 project-wide alerts-only
+budget, and Artifact Registry cleanup policies for old images. Neon Auth,
+PostgreSQL persistence, and S3-compatible image storage are not enabled yet.
+See [Deployment preparation](docs/DEPLOYMENT.md) for configuration details and
+the future authenticated rollout.
 
 ## Tech stack
 
@@ -470,4 +497,6 @@ Potential next steps:
 - **EfficientNet:** The CNN uses Keras `EfficientNetB0` with ImageNet initialization. [TensorFlow EfficientNetB0 API](https://www.tensorflow.org/api_docs/python/tf/keras/applications/EfficientNetB0)
 - **EfficientNet research:** Tan and Le, “EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks,” ICML 2019. [Proceedings](https://proceedings.mlr.press/v97/tan19a.html)
 
-The project does not currently include a `LICENSE` file. Add one before distributing the repository as an open-source project, and review the licensing requirements of the datasets and Ultralytics YOLOv8 before publishing or commercializing derived artifacts.
+The project is licensed under the [MIT License](LICENSE). Review the licensing
+requirements of the datasets and Ultralytics YOLOv8 before publishing or
+commercializing derived artifacts.
