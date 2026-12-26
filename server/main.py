@@ -16,7 +16,7 @@ from .db.models import Assessment, Feedback, User
 from .db.session import create_database_engine, create_session_factory
 from .models_runtime import LoadedModels, assess_image, load_models
 from .schemas import AssessmentDetailResponse, AssessmentListResponse, AssessmentResponse, AuthUserResponse, FeedbackCreate, FeedbackResponse, HealthResponse
-from .storage import LocalFilesystemStorage, StorageError, SupabaseStorage
+from .storage import LocalFilesystemStorage, S3CompatibleStorage, StorageError
 from sqlalchemy import func, select
 
 
@@ -30,8 +30,8 @@ def create_app(*, settings: Settings | None = None, load_on_startup: bool = True
     if storage is None:
         if app_settings.storage_backend == "local":
             storage = LocalFilesystemStorage(app_settings)
-        elif app_settings.storage_backend == "supabase" and app_settings.supabase_url and app_settings.supabase_service_role_key:
-            storage = SupabaseStorage(app_settings)
+        elif app_settings.storage_backend == "s3" and app_settings.s3_bucket and app_settings.s3_endpoint_url:
+            storage = S3CompatibleStorage(app_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

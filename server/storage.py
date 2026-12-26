@@ -7,7 +7,7 @@ from typing import Any, TYPE_CHECKING
 from .config import Settings
 
 if TYPE_CHECKING:
-    from supabase import Client
+    from botocore.client import BaseClient
 
 
 class StorageError(RuntimeError):
@@ -65,40 +65,68 @@ class LocalFilesystemStorage:
             raise StorageError("Unable to read the assessment image.") from exc
 
 
-class SupabaseStorage:
-    def __init__(self, settings: Settings, client: "Client | None" = None) -> None:
+class S3CompatibleStorage:
+    """Private object storage using the standard S3 API and presigned URLs."""
+
+    def __init__(self, settings: Settings, client: "BaseClient | None" = None) -> None:
+        if not settings.s3_bucket or not settings.s3_endpoint_url:
+            raise StorageNotConfiguredError("S3 storage bucket and endpoint are not configured.")
         if client is None:
-            if not settings.supabase_url or not settings.supabase_service_role_key:
-                raise StorageNotConfiguredError("Supabase storage credentials are not configured.")
             try:
-                from supabase import create_client
+                import boto3
             except ImportError as exc:
-                raise StorageNotConfiguredError("Install the supabase package to enable persistent image storage.") from exc
-            client = create_client(settings.supabase_url, settings.supabase_service_role_key)
+                raise StorageNotConfiguredError("Install boto3 to enable S3-compatible image storage.") from exc
+            client = boto3.client(
+                "s3",
+                endpoint_url=settings.s3_endpoint_url,
+                region_name=settings.s3_region,
+                aws_access_key_id=settings.s3_access_key_id,
+                aws_secret_access_key=settings.s3_secret_access_key,
+                config=boto3.session.Config(s3={'addressing_style': 'path'}),
+            )
         self.client = client
-        self.bucket = settings.supabase_storage_bucket
+        self.bucket = settings.s3_bucket
+
+    @staticmethod
+    def _validate_key(path: str) -> str:
+        if not path or path.startswith("/") or "\\" in path or any(part in {"", ".", ".."} for part in path.split("/")):
+            raise StorageError("Invalid storage path.")
+        return path
 
     def upload(self, path: str, contents: bytes, content_type: str) -> None:
+        key = self._validate_key(path)
         try:
-            self.client.storage.from_(self.bucket).upload(
-                path,
-                contents,
-                {"content-type": content_type, "upsert": "false"},
+            self.client.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=contents,
+                ContentType=content_type,
             )
         except Exception as exc:
             raise StorageError("Unable to store the assessment image.") from exc
 
     def delete(self, path: str) -> None:
+        key = self._validate_key(path)
         try:
-            self.client.storage.from_(self.bucket).remove([path])
+            self.client.delete_object(Bucket=self.bucket, Key=key)
         except Exception as exc:
             raise StorageError("Unable to remove the assessment image.") from exc
 
     def signed_url(self, path: str, expires_in: int) -> str:
+        key = self._validate_key(path)
         try:
-            result: Any = self.client.storage.from_(self.bucket).create_signed_url(path, expires_in)
-            if isinstance(result, dict):
-                return str(result.get("signedURL") or result.get("signedUrl") or result.get("signed_url"))
-            return str(getattr(result, "signed_url", result))
+            return str(self.client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": key},
+                ExpiresIn=expires_in,
+            ))
         except Exception as exc:
             raise StorageError("Unable to create an image URL.") from exc
+
+    def read(self, path: str) -> bytes:
+        key = self._validate_key(path)
+        try:
+            response: Any = self.client.get_object(Bucket=self.bucket, Key=key)
+            return response["Body"].read()
+        except Exception as exc:
+            raise StorageError("Unable to read the assessment image.") from exc

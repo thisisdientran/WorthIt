@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from server.assessment_service import assessment_storage_path
 from server.config import Settings
 from server.schemas import FeedbackCreate
-from server.storage import SupabaseStorage
+from server.storage import S3CompatibleStorage, StorageError
 
 
 def test_assessment_storage_path_is_user_scoped():
@@ -25,40 +25,66 @@ def test_feedback_validates_rating_range_and_comment_length():
         FeedbackCreate(comment="x" * 2001)
 
 
-class FakeBucket:
+class FakeS3Client:
     def __init__(self):
         self.calls = []
 
-    def upload(self, path, contents, options):
-        self.calls.append(("upload", path, contents, options))
+    def put_object(self, **kwargs):
+        self.calls.append(("put_object", kwargs))
 
-    def remove(self, paths):
-        self.calls.append(("remove", paths))
+    def delete_object(self, **kwargs):
+        self.calls.append(("delete_object", kwargs))
 
-    def create_signed_url(self, path, expires_in):
-        self.calls.append(("signed", path, expires_in))
-        return {"signedURL": f"https://storage.test/{path}"}
+    def generate_presigned_url(self, operation, Params, ExpiresIn):
+        self.calls.append(("signed", operation, Params, ExpiresIn))
+        return f"https://storage.test/{Params['Key']}"
 
+    def get_object(self, **kwargs):
+        self.calls.append(("get_object", kwargs))
 
-class FakeStorage:
-    def __init__(self, bucket):
-        self.bucket = bucket
+        class Body:
+            @staticmethod
+            def read():
+                return b"jpeg"
 
-    def from_(self, bucket_name):
-        assert bucket_name == "assessment-images"
-        return self.bucket
-
-
-class FakeClient:
-    def __init__(self, bucket):
-        self.storage = FakeStorage(bucket)
-
+        return {"Body": Body()}
 
 def test_private_storage_adapter_uses_bucket_operations():
-    bucket = FakeBucket()
-    storage = SupabaseStorage(Settings(), client=FakeClient(bucket))
+    client = FakeS3Client()
+    settings = Settings(s3_bucket="assessment-images", s3_endpoint_url="https://s3.test")
+    storage = S3CompatibleStorage(settings, client=client)
     storage.upload("users/u/a.jpg", b"jpeg", "image/jpeg")
+    assert storage.read("users/u/a.jpg") == b"jpeg"
     storage.delete("users/u/a.jpg")
     assert storage.signed_url("users/u/a.jpg", 60) == "https://storage.test/users/u/a.jpg"
-    assert bucket.calls[0][0] == "upload"
-    assert bucket.calls[1] == ("remove", ["users/u/a.jpg"])
+    assert client.calls[0][0] == "put_object"
+    assert client.calls[0][1]["ContentType"] == "image/jpeg"
+    assert client.calls[1][0] == "get_object"
+    assert client.calls[2][0] == "delete_object"
+
+
+def test_s3_storage_rejects_invalid_keys():
+    storage = S3CompatibleStorage(Settings(s3_bucket="assessment-images", s3_endpoint_url="https://s3.test"), client=FakeS3Client())
+    with pytest.raises(StorageError, match="Invalid storage path"):
+        storage.upload("../outside.jpg", b"nope", "image/jpeg")
+
+    with pytest.raises(StorageError, match="Invalid storage path"):
+        storage.signed_url("/absolute.jpg", 60)
+
+
+def test_s3_configuration_accepts_neon_aws_environment(monkeypatch):
+    monkeypatch.setenv("WORTHIT_STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("WORTHIT_S3_BUCKET", "assessment-images")
+    monkeypatch.setenv("AWS_ENDPOINT_URL_S3", "https://storage.test")
+    monkeypatch.setenv("AWS_REGION", "us-east-2")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "secret-key")
+
+    settings = Settings.from_env()
+
+    assert settings.storage_backend == "s3"
+    assert settings.s3_bucket == "assessment-images"
+    assert settings.s3_endpoint_url == "https://storage.test"
+    assert settings.s3_region == "us-east-2"
+    assert settings.s3_access_key_id == "access-key"
+    assert settings.s3_secret_access_key == "secret-key"
